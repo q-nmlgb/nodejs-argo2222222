@@ -13,8 +13,5 @@
   },
   "dependencies": {
     "axios": "latest"
-  },
-  "engines": {
-    "node": ">=14"
   }
 }
