@@ -7,21 +7,20 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require('crypto');
 const { promisify } = require('util');
-const { exec: execCommand, execSync, spawn } = require('child_process');
+const { exec: execCommand, execSync } = require('child_process');
 const exec = promisify(execCommand);
-
 const UPLOAD_URL = process.env.UPLOAD_URL || '';      // 节点或订阅自动上传地址,需填写部署Merge-sub项目后的首页地址,例如：https://merge.xxx.com
 const PROJECT_URL = process.env.PROJECT_URL || '';    // 需要上传订阅或保活时需填写项目分配的url,例如：https://google.com
 const AUTO_ACCESS = process.env.AUTO_ACCESS || false; // false关闭自动保活，true开启,需同时填写PROJECT_URL变量
-const FILE_PATH = process.env.FILE_PATH || '/tmp/.npm'; // 运行目录,改为 /tmp 适配只读文件系统
+const FILE_PATH = process.env.FILE_PATH || '.npm';    // 运行目录,sub节点文件保存目录
 const SUB_PATH = process.env.SUB_PATH || 'sub';       // 订阅路径
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;        // http服务订阅端口
 const UUID = process.env.UUID || '9afd1229-b893-40c1-84dd-51e7ce204913'; // 使用哪吒v1,在不同的平台运行需修改UUID,否则会覆盖
 const NEZHA_SERVER = process.env.NEZHA_SERVER || '';        // 哪吒v1填写形式: nz.abc.com:8008  哪吒v0填写形式：nz.abc.com
 const NEZHA_PORT = process.env.NEZHA_PORT || '';            // 使用哪吒v1请留空，哪吒v0需填写
 const NEZHA_KEY = process.env.NEZHA_KEY || '';              // 哪吒v1的NZ_CLIENT_SECRET或哪吒v0的agent密钥
-const ARGO_DOMAIN = process.env.ARGO_DOMAIN || 'enzonic.qnmlgbsbd.kdns.fr';          // 固定隧道域名,留空即启用临时隧道
-const ARGO_AUTH = process.env.ARGO_AUTH || 'eyJhIjoiZGVjOWYxNDMzMzIwZDIyOGY4MzU0ZGJlYzQ1MWI1MTAiLCJ0IjoiNTA1MTBhZDgtMjM1MC00NWQ1LWFiOGQtNTRmMWExYTQ4ZTNiIiwicyI6Ik5qazRZVGt3TkRJdE1XVXdOUzAwTkRVNExUbGhZMkV0WXpNeU1UWmlZV1ZoTVRZMyJ9';              // 固定隧道密钥json或token,留空即启用临时隧道,json获取地址：https://json.zone.id
+const ARGO_DOMAIN = process.env.ARGO_DOMAIN || 'kaggle.qnmlgbsbd.kdns.fr';          // 固定隧道域名,留空即启用临时隧道
+const ARGO_AUTH = process.env.ARGO_AUTH || 'eyJhIjoiZGVjOWYxNDMzMzIwZDIyOGY4MzU0ZGJlYzQ1MWI1MTAiLCJ0IjoiZjhkNGNiNTctNWNkZS00MWRiLWJhZWItMGQwZTUyNGNhZGVhIiwicyI6Ik1tSTRabUUxT0RBdFlqSTVNaTAwWkRsbExXSTFaVGt0TXpFeU9ERTFaVE16Wm1aalkyUTBNemhtT0dRdE5XRXhOUzAwT1dOaUxUa3lZV010TVRBNE5HRTRNbU0yWVdZMiJ9';              // 固定隧道密钥json或token,留空即启用临时隧道,json获取地址：https://json.zone.id
 const ARGO_PORT = process.env.ARGO_PORT || 8001;            // 固定隧道端口,使用token需在cloudflare后台设置和这里一致
 const S5_PORT = process.env.S5_PORT || '';                  // socks5端口，支持多端口的可以填写，否则留空
 const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支持多端口的可以填写，否则留空
@@ -29,8 +28,8 @@ const REALITY_PORT = process.env.REALITY_PORT || '';        // reality端口，�
 const CFIP = process.env.CFIP || 'saas.sin.fan';            // 节点优选域名或优选ip
 const CFPORT = process.env.CFPORT || 443;                   // 节点优选域名或优选ip对应的端口
 const NAME = process.env.NAME || '';                        // 节点名称
-const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG
-const BOT_TOKEN = process.env.BOT_TOKEN || '';              // Telegram bot_token 两个变量不全不推送节点到TG
+const CHAT_ID = process.env.CHAT_ID || '';                  // Telegram chat_id  两个变量不全不推送节点到TG 
+const BOT_TOKEN = process.env.BOT_TOKEN || '';              // Telegram bot_token 两个变量不全不推送节点到TG 
 const SHOW_LOG = !['false', 'disable', 'no'].includes((process.env.SHOW_LOG || 'true').toLowerCase()); // 是否显示日志输出，true/yes显示，false/disable/no屏蔽，默认显示
 
 // 控制日志输出
@@ -43,12 +42,11 @@ function alwaysLog(msg) {
 }
 
 // 创建运行文件夹
-try {
-  if (!fs.existsSync(FILE_PATH)) {
-    fs.mkdirSync(FILE_PATH, { recursive: true });
-  }
-} catch (err) {
-  alwaysLog(`mkdir error: ${err.message}`);
+if (!fs.existsSync(FILE_PATH)) {
+  fs.mkdirSync(FILE_PATH);
+  // console.log(`${FILE_PATH} is created`);
+} else {
+  // console.log(`${FILE_PATH} already exists`);
 }
 
 // 端口检查
@@ -94,33 +92,6 @@ let configPath = path.join(FILE_PATH, 'config.json');
 let certPath = path.resolve(FILE_PATH, 'cert.pem');
 let keyPath = path.resolve(FILE_PATH, 'private.key');
 
-// 通用后台进程启动函数（直接打印运行日志与报错）
-function spawnService(label, binPath, argsArr) {
-  try {
-    const proc = spawn(path.resolve(binPath), argsArr, {
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    proc.stdout.on('data', (data) => {
-      const text = data.toString().trim();
-      if (text) alwaysLog(`[${label}] ${text}`);
-    });
-    proc.stderr.on('data', (data) => {
-      const text = data.toString().trim();
-      if (text) alwaysLog(`[${label} err] ${text}`);
-    });
-    proc.on('error', (err) => {
-      alwaysLog(`[${label} spawn error] ${err.message}`);
-    });
-    proc.on('exit', (code, signal) => {
-      alwaysLog(`[${label} exited] code=${code}, signal=${signal}`);
-    });
-    return proc;
-  } catch (error) {
-    alwaysLog(`[${label} catch error] ${error.message}`);
-    return null;
-  }
-}
-
 // 如果订阅器上存在历史运行节点则先删除
 function deleteNodes() {
   try {
@@ -144,7 +115,9 @@ function deleteNodes() {
     axios.post(`${UPLOAD_URL}/api/delete-nodes`,
       JSON.stringify({ nodes }),
       { headers: { 'Content-Type': 'application/json' } }
-    ).catch(() => null);
+    ).catch((error) => {
+      return null;
+    });
     return null;
   } catch (err) {
     return null;
@@ -163,11 +136,11 @@ function cleanupOldFiles() {
           fs.unlinkSync(filePath);
         }
       } catch (err) {
-        // 忽略所有错误
+        // 忽略所有错误，不记录日志
       }
     });
   } catch (err) {
-    // 忽略所有错误
+    // 忽略所有错误，不记录日志
   }
 }
 
@@ -241,8 +214,9 @@ function ensureTlsCertificates(certPath, keyPath) {
   fs.writeFileSync(certPath, FALLBACK_CERT);
 }
 
-// 计算证书的 SHA-256 指纹
+// 计算证书的 SHA-256 指纹，优先使用 openssl，不可用时用 Node.js crypto 兜底
 function getCertificateFingerprint(certPath) {
+  // 方案1: 优先用 openssl
   try {
     const result = execSync(
       `openssl x509 -noout -fingerprint -sha256 -in "${certPath}"`,
@@ -256,6 +230,7 @@ function getCertificateFingerprint(certPath) {
     // openssl 不可用，继续用 Node.js crypto
   }
 
+  // 方案2: Node.js crypto 兜底
   try {
     const certData = fs.readFileSync(certPath, 'utf8');
     const derMatch = certData.match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/);
@@ -275,7 +250,7 @@ async function generateConfig() {
   const config = {
     log: { access: '/dev/null', error: '/dev/null', loglevel: 'none' },
     inbounds: [
-      { tag: 'vless-fallback-in', port: parseInt(ARGO_PORT), listen: '::', protocol: 'vless', settings: { clients: [{ id: UUID, flow: 'xtls-rprx-vision' }], decryption: 'none', fallbacks: [{ dest: 3001 }, { path: "/vless-argo", dest: 3002 }, { path: "/vmess-argo", dest: 3003 }, { path: "/trojan-argo", dest: 3004 }] }, streamSettings: { network: 'tcp' } },
+      { tag: 'vless-fallback-in', port: ARGO_PORT, listen: '::', protocol: 'vless', settings: { clients: [{ id: UUID, flow: 'xtls-rprx-vision' }], decryption: 'none', fallbacks: [{ dest: 3001 }, { path: "/vless-argo", dest: 3002 }, { path: "/vmess-argo", dest: 3003 }, { path: "/trojan-argo", dest: 3004 }] }, streamSettings: { network: 'tcp' } },
       { tag: 'vless-tcp-in', port: 3001, listen: "127.0.0.1", protocol: "vless", settings: { clients: [{ id: UUID }], decryption: "none" }, streamSettings: { network: "tcp", security: "none" } },
       { tag: 'vless-ws-in', port: 3002, listen: "127.0.0.1", protocol: "vless", settings: { clients: [{ id: UUID, level: 0 }], decryption: "none" }, streamSettings: { network: "ws", security: "none", wsSettings: { path: "/vless-argo" } }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], metadataOnly: false } },
       { tag: 'vmess-ws-in', port: 3003, listen: "127.0.0.1", protocol: "vmess", settings: { clients: [{ id: UUID, alterId: 0 }] }, streamSettings: { network: "ws", wsSettings: { path: "/vmess-argo" } }, sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], metadataOnly: false } },
@@ -285,6 +260,7 @@ async function generateConfig() {
     outbounds: [{ protocol: "freedom", tag: "direct" }, { protocol: "blackhole", tag: "block" }]
   };
 
+  // VLESS Reality 配置
   if (isValidPort(REALITY_PORT)) {
     config.inbounds.push({
       tag: "vless-in",
@@ -310,6 +286,7 @@ async function generateConfig() {
     });
   }
 
+  // Hysteria2 配置
   if (isValidPort(HY2_PORT)) {
     config.inbounds.push({
       tag: "hysteria-in",
@@ -343,6 +320,7 @@ async function generateConfig() {
     });
   }
 
+  // S5 配置
   if (isValidPort(S5_PORT)) {
     config.inbounds.push({
       tag: "s5-in",
@@ -516,43 +494,63 @@ use_ipv6_country_code: false
 uuid: ${UUID}`;
 
       fs.writeFileSync(path.join(FILE_PATH, 'config.yaml'), configYaml);
-      spawnService('nezha-v1', phpPath, ['-c', path.join(FILE_PATH, 'config.yaml')]);
-      console.log(`${phpName} is running`);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    } else {
-      const tlsPorts = ['443', '8443', '2096', '2087', '2083', '2053'];
-      const nezhaArgs = ['-s', `${NEZHA_SERVER}:${NEZHA_PORT}`, '-p', NEZHA_KEY, '--disable-auto-update', '--report-delay', '4', '--skip-conn', '--skip-procs'];
-      if (tlsPorts.includes(NEZHA_PORT)) {
-        nezhaArgs.push('--tls');
+
+      const command = `nohup ${phpPath} -c "${FILE_PATH}/config.yaml" >/dev/null 2>&1 &`;
+      try {
+        await exec(command);
+        console.log(`${phpName} is running`);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } catch (error) {
+        console.error(`php running error: ${error}`);
       }
-      spawnService('nezha-v0', npmPath, nezhaArgs);
-      console.log(`${npmName} is running`);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+    } else {
+      let NEZHA_TLS = '';
+      const tlsPorts = ['443', '8443', '2096', '2087', '2083', '2053'];
+      if (tlsPorts.includes(NEZHA_PORT)) {
+        NEZHA_TLS = '--tls';
+      }
+      const command = `nohup ${npmPath} -s ${NEZHA_SERVER}:${NEZHA_PORT} -p ${NEZHA_KEY} ${NEZHA_TLS} --disable-auto-update --report-delay 4 --skip-conn --skip-procs >/dev/null 2>&1 &`;
+      try {
+        await exec(command);
+        console.log(`${npmName} is running`);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } catch (error) {
+        console.error(`npm running error: ${error}`);
+      }
     }
   } else {
     console.log('NEZHA variable is empty,skip running');
   }
 
   // 运行xr-ay
-  spawnService('web', webPath, ['-c', path.join(FILE_PATH, 'config.json')]);
-  console.log(`${webName} is running`);
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const command1 = `nohup ${webPath} -c ${FILE_PATH}/config.json >/dev/null 2>&1 &`;
+  try {
+    await exec(command1);
+    console.log(`${webName} is running`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  } catch (error) {
+    console.error(`web running error: ${error}`);
+  }
 
   // 运行cloud-fared
   if (fs.existsSync(botPath)) {
-    let argsArr;
+    let args;
 
-    if (ARGO_AUTH && ARGO_AUTH.includes('TunnelSecret')) {
-      argsArr = ['tunnel', '--edge-ip-version', 'auto', '--config', path.resolve(FILE_PATH, 'tunnel.yml'), 'run'];
-    } else if (ARGO_AUTH && ARGO_AUTH.trim().length > 50) {
-      argsArr = ['tunnel', '--edge-ip-version', 'auto', '--no-autoupdate', '--protocol', 'http2', 'run', '--token', ARGO_AUTH.trim()];
+    if (ARGO_AUTH.match(/^[A-Z0-9a-z=]{120,250}$/)) {
+      args = `tunnel --edge-ip-version auto --no-autoupdate --protocol http2 run --token ${ARGO_AUTH}`;
+    } else if (ARGO_AUTH.match(/TunnelSecret/)) {
+      args = `tunnel --edge-ip-version auto --config "${path.resolve(FILE_PATH, 'tunnel.yml')}" run`;
     } else {
-      argsArr = ['tunnel', '--edge-ip-version', 'auto', '--no-autoupdate', '--protocol', 'http2', '--logfile', path.resolve(bootLogPath), '--loglevel', 'info', '--url', `http://localhost:${ARGO_PORT}`];
+      args = `tunnel --edge-ip-version auto --no-autoupdate --protocol http2 --logfile "${path.resolve(bootLogPath)}" --loglevel info --url http://localhost:${ARGO_PORT}`;
     }
 
-    spawnService('bot', botPath, argsArr);
-    console.log(`${botName} is running`);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      await exec(`nohup "${path.resolve(botPath)}" ${args} >/dev/null 2>&1 &`);
+      console.log(`${botName} is running`);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    } catch (error) {
+      console.error(`Error executing command: ${error}`);
+    }
   }
   await new Promise((resolve) => setTimeout(resolve, 5000));
 }
@@ -593,20 +591,20 @@ function argoType() {
   if (ARGO_AUTH.includes('TunnelSecret')) {
     fs.writeFileSync(path.join(FILE_PATH, 'tunnel.json'), ARGO_AUTH);
     const tunnelYaml = `
-tunnel: ${ARGO_AUTH.split('"')[11]}
-credentials-file: ${path.join(FILE_PATH, 'tunnel.json')}
-protocol: http2
-
-ingress:
-  - hostname: ${ARGO_DOMAIN}
-    service: http://localhost:${ARGO_PORT}
-    originRequest:
-      noTLSVerify: true
-  - service: http_status:404
-`;
+  tunnel: ${ARGO_AUTH.split('"')[11]}
+  credentials-file: ${path.join(FILE_PATH, 'tunnel.json')}
+  protocol: http2
+  
+  ingress:
+    - hostname: ${ARGO_DOMAIN}
+      service: http://localhost:${ARGO_PORT}
+      originRequest:
+        noTLSVerify: true
+    - service: http_status:404
+  `;
     fs.writeFileSync(path.join(FILE_PATH, 'tunnel.yml'), tunnelYaml);
   } else {
-    console.log(`Using token connect to tunnel, please set ${ARGO_PORT} in cloudflare`);
+    console.log(`Using token connect to tunnel, please set ${ARGO_PORT} in clouudflare`);
   }
 }
 
@@ -642,7 +640,8 @@ async function extractDomains() {
       lines.forEach((line) => {
         const domainMatch = line.match(/https?:\/\/([^ ]*trycloudflare\.com)\/?/);
         if (domainMatch) {
-          argoDomains.push(domainMatch[1]);
+          const domain = domainMatch[1];
+          argoDomains.push(domain);
         }
       });
 
@@ -652,23 +651,29 @@ async function extractDomains() {
         await generateLinks(argoDomain);
       } else {
         console.log('ArgoDomain not found, re-running bot to obtain ArgoDomain');
-        if (fs.existsSync(bootLogPath)) {
-          fs.unlinkSync(bootLogPath);
-        }
-        try {
-          if (process.platform === 'win32') {
-            await exec(`taskkill /f /im ${botName}.exe > nul 2>&1`);
-          } else {
-            await exec(`pkill -f "[${botName.charAt(0)}]${botName.substring(1)}" > /dev/null 2>&1`);
+        fs.unlinkSync(path.join(FILE_PATH, 'boot.log'));
+        async function killBotProcess() {
+          try {
+            if (process.platform === 'win32') {
+              await exec(`taskkill /f /im ${botName}.exe > nul 2>&1`);
+            } else {
+              await exec(`pkill -f "[${botName.charAt(0)}]${botName.substring(1)}" > /dev/null 2>&1`);
+            }
+          } catch (error) {
+            // 忽略输出
           }
-        } catch (error) {
-          // 忽略输出
         }
+        killBotProcess();
         await new Promise((resolve) => setTimeout(resolve, 3000));
-        spawnService('bot-retry', botPath, ['tunnel', '--edge-ip-version', 'auto', '--no-autoupdate', '--protocol', 'http2', '--logfile', path.resolve(bootLogPath), '--loglevel', 'info', '--url', `http://localhost:${ARGO_PORT}`]);
-        console.log(`${botName} is running`);
-        await new Promise((resolve) => setTimeout(resolve, 6000));
-        await extractDomains();
+        const args = `tunnel --edge-ip-version auto --no-autoupdate --protocol http2 --logfile "${path.resolve(bootLogPath)}" --loglevel info --url http://localhost:${ARGO_PORT}`;
+        try {
+          await exec(`nohup "${path.resolve(botPath)}" ${args} >/dev/null 2>&1 &`);
+          console.log(`${botName} is running`);
+          await new Promise((resolve) => setTimeout(resolve, 6000));
+          await extractDomains();
+        } catch (error) {
+          console.error(`Error executing command: ${error}`);
+        }
       }
     } catch (error) {
       console.error('Error reading boot.log:', error);
@@ -679,18 +684,18 @@ async function extractDomains() {
 // 获取isp信息
 async function getMetaInfo() {
   try {
-    const response1 = await axios.get('https://api.ip.sb/geoip', { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 3000 });
+    const response1 = await axios.get('https://api.ip.sb/geoip', { headers: { 'User-Agent': 'Mozilla/5.0', timeout: 3000 } });
     if (response1.data && response1.data.country_code && response1.data.isp) {
       return `${response1.data.country_code}-${response1.data.isp}`.replace(/\s+/g, '_');
     }
   } catch (error) {
     try {
-      const response2 = await axios.get('http://ip-api.com/json', { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 3000 });
+      const response2 = await axios.get('http://ip-api.com/json', { headers: { 'User-Agent': 'Mozilla/5.0', timeout: 3000 } });
       if (response2.data && response2.data.status === 'success' && response2.data.countryCode && response2.data.org) {
         return `${response2.data.countryCode}-${response2.data.org}`.replace(/\s+/g, '_');
       }
     } catch (error) {
-      // ignore
+      // console.error('Backup API also failed');
     }
   }
   return 'Unknown';
@@ -736,8 +741,9 @@ vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&sni=${argoDomain}
 vmess://${Buffer.from(JSON.stringify(VMESS)).toString('base64')}
 
 trojan://${UUID}@${CFIP}:${CFPORT}?security=tls&sni=${argoDomain}&fp=firefox&type=ws&host=${argoDomain}&path=%2Ftrojan-argo%3Fed%3D2560#${nodeName}
-`;
+    `;
 
+      // HY2_PORT是有效端口号时生成hysteria2节点
       if (isValidPort(HY2_PORT)) {
         const fingerprint = getCertificateFingerprint(certPath);
         const fingerprintParam = fingerprint ? `&pinSHA256=${encodeURIComponent(fingerprint)}` : '';
@@ -745,11 +751,13 @@ trojan://${UUID}@${CFIP}:${CFPORT}?security=tls&sni=${argoDomain}&fp=firefox&typ
         subTxt += hysteriaNode;
       }
 
+      // REALITY_PORT是有效端口号时生成reality节点
       if (isValidPort(REALITY_PORT)) {
         const vlessNode = `\nvless://${UUID}@${SERVER_IP}:${REALITY_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.iij.ad.jp&fp=firefox&pbk=${publicKey}&type=tcp&headerType=none#${nodeName}`;
         subTxt += vlessNode;
       }
 
+      // S5_PORT是有效端口号时生成socks5节点
       if (isValidPort(S5_PORT)) {
         const S5_AUTH = Buffer.from(`${UUID.substring(0, 8)}:${UUID.slice(-12)}`).toString('base64');
         const s5Node = `\nsocks://${S5_AUTH}@${SERVER_IP}:${S5_PORT}#${nodeName}`;
@@ -760,6 +768,7 @@ trojan://${UUID}@${CFIP}:${CFPORT}?security=tls&sni=${argoDomain}&fp=firefox&typ
       fs.writeFileSync(subPath, Buffer.from(subTxt).toString('base64'));
       fs.writeFileSync(listPath, subTxt, 'utf8');
       console.log(`${FILE_PATH}/sub.txt saved successfully`);
+      // 将订阅内容保存到全局变量，供 http 服务器使用
       subContent = Buffer.from(subTxt).toString('base64');
       uploadNodes();
       resolve(subTxt);
@@ -776,15 +785,23 @@ async function uploadNodes() {
     };
     try {
       const response = await axios.post(`${UPLOAD_URL}/api/add-subscriptions`, jsonData, {
-        headers: { 'Content-Type': 'application/json' }
+        headers: {
+          'Content-Type': 'application/json'
+        }
       });
+
       if (response && response.status === 200) {
         console.log('Subscription uploaded successfully');
         return response;
+      } else {
+        return null;
       }
-      return null;
     } catch (error) {
-      return null;
+      if (error.response) {
+        if (error.response.status === 400) {
+          // console.error('Subscription already exists');
+        }
+      }
     }
   } else if (UPLOAD_URL) {
     if (!fs.existsSync(listPath)) return;
@@ -793,18 +810,24 @@ async function uploadNodes() {
 
     if (nodes.length === 0) return;
 
+    const jsonData = JSON.stringify({ nodes });
+
     try {
-      const response = await axios.post(`${UPLOAD_URL}/api/add-nodes`, JSON.stringify({ nodes }), {
+      const response = await axios.post(`${UPLOAD_URL}/api/add-nodes`, jsonData, {
         headers: { 'Content-Type': 'application/json' }
       });
       if (response && response.status === 200) {
         console.log('Nodes uploaded successfully');
         return response;
+      } else {
+        return null;
       }
-      return null;
     } catch (error) {
       return null;
     }
+  } else {
+    // console.log('Skipping upload nodes');
+    return;
   }
 }
 
@@ -820,12 +843,14 @@ function cleanFiles() {
     }
 
     if (process.platform === 'win32') {
-      exec(`del /f /q ${filesToDelete.join(' ')} > nul 2>&1`, () => {
+      exec(`del /f /q ${filesToDelete.join(' ')} > nul 2>&1`, (error) => {
+        console.clear();
         alwaysLog('App is running');
         console.log('Thank you for using this script, enjoy!');
       });
     } else {
-      exec(`rm -rf ${filesToDelete.join(' ')} >/dev/null 2>&1`, () => {
+      exec(`rm -rf ${filesToDelete.join(' ')} >/dev/null 2>&1`, (error) => {
+        console.clear();
         alwaysLog('App is running');
         console.log('Thank you for using this script, enjoy!');
       });
@@ -867,7 +892,9 @@ async function AddVisitTask() {
     const response = await axios.post('https://oooo.serv00.net/add-url', {
       url: PROJECT_URL
     }, {
-      headers: { 'Content-Type': 'application/json' }
+      headers: {
+        'Content-Type': 'application/json'
+      }
     });
     console.log(`automatic access task added successfully`);
     return response;
@@ -884,10 +911,12 @@ async function startserver() {
     argoType();
     deleteNodes();
 
+    // 生成 Reality 密钥对 (仅当 REALITY_PORT 开启才生成)
     if (isValidPort(REALITY_PORT)) {
       generateOrLoadKeyPair();
     }
 
+    // 生成 TLS 证书 (用于 Hysteria2)
     if (isValidPort(HY2_PORT)) {
       ensureTlsCertificates(certPath, keyPath);
     }
@@ -898,14 +927,18 @@ async function startserver() {
     await sendTelegram();
     await AddVisitTask();
   } catch (error) {
-    alwaysLog(`Error in startserver: ${error.stack || error.message}`);
+    console.error('Error in startserver:', error);
   }
 }
+startserver().catch(error => {
+  console.error('Unhandled error in startserver:', error);
+});
 
 // 创建 http 服务器
 const server = http.createServer(async (req, res) => {
   const urlPath = req.url.split('?')[0];
 
+  // 订阅路由
   if (urlPath === `/${SUB_PATH}`) {
     if (subContent) {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -923,6 +956,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 根路由: /
   if (urlPath === '/') {
     try {
       const filePath = path.join(__dirname, 'index.html');
@@ -940,10 +974,4 @@ const server = http.createServer(async (req, res) => {
   res.end('Not Found');
 });
 
-// 优先监听 3000 端口通过健康检查，再异步执行后台任务
-server.listen(PORT, '0.0.0.0', () => {
-  alwaysLog(`http server is running on ${PORT}!`);
-  startserver().catch(error => {
-    alwaysLog(`Unhandled error in startserver: ${error.stack || error.message}`);
-  });
-});
+server.listen(PORT, () => alwaysLog(`http server is running on ${PORT}!`));
